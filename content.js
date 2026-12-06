@@ -16,7 +16,7 @@
 
   const title = document.createElement("div");
   title.style.cssText = "font-weight:700;font-size:14px;display:flex;justify-content:space-between;align-items:center;";
-  title.textContent = "Google \u9A8C\u8BC1\u964D\u7EA7\u52A9\u624B v2.3.1";
+  title.textContent = "Google \u9A8C\u8BC1\u964D\u7EA7\u52A9\u624B v2.3.2";
   panel.appendChild(title);
 
   const statusEl = document.createElement("div");

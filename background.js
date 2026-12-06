@@ -7,6 +7,11 @@
 const IPAD_MINI_UA = "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
 const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 const CONSOLE_AUTO_URL = "https://console.cloud.google.com/?cloudshell=true&auto_qr_sms=1";
+const EXPIRED_QR_ERROR = "二维码已过期或已使用，请回 Cloud Shell 重新生成二维码后再试";
+
+function isExpiredPage(html) {
+  return typeof html === "string" && /rel=["']canonical["'][^>]*\/shorturl\/error/.test(html);
+}
 
 function reportProgress(tabId, text) {
   if (!tabId) return;
@@ -246,48 +251,53 @@ async function callRpc(tabId, rpcid, payload, sourcePath, tl, at) {
 }
 
 async function handleDowngrade(qrUrl, tabId) {
-  reportProgress(tabId, "正在展开短链...");
   let targetUrl = qrUrl;
-  if (targetUrl.includes("g.co/verify/") || targetUrl.includes("g.co/")) {
+  const scMatch = String(qrUrl).match(/g\.co\/verify\/([A-Za-z0-9_-]+)/);
+
+  if (scMatch) {
+    // 关键：不要在 Service Worker 里 fetch g.co/verify。二维码是一次性的，
+    // 后台 fetch 可能把它消耗掉或绑到错误会话，导致后面被弹回二维码页。
+    // 直接换成同源 shorturl，在页面上下文里取。
+    targetUrl = "https://accounts.google.com/shorturl?ns=1&sc=" + encodeURIComponent(scMatch[1]);
+  } else if (targetUrl.includes("g.co/")) {
+    reportProgress(tabId, "正在展开短链...");
     targetUrl = await resolveShortUrl(qrUrl);
-  }
-  if (String(targetUrl).includes("/shorturl/error")) {
-    throw new Error("二维码已过期或已使用，请回 Cloud Shell 重新生成二维码后再试");
+    if (String(targetUrl).includes("/shorturl/error")) {
+      throw new Error(EXPIRED_QR_ERROR);
+    }
   }
 
   reportProgress(tabId, "正在读取验证页并提取令牌...");
   let at = "", dsh = "", tl = "";
+  let expired = false;
 
-  // 策略 A0: 同源 shorturl 展开（g.co 在页面上下文会被 CORS 拦截；2026-12 实测有效）
-  const scMatch = String(qrUrl).match(/g\.co\/verify\/([A-Za-z0-9_-]+)/);
-  if (tabId && scMatch) {
-    try {
-      const shortHtml = await fetchInMainWorld(
-        tabId,
-        "https://accounts.google.com/shorturl?ns=1&sc=" + encodeURIComponent(scMatch[1])
-      );
-      if (shortHtml) ({ at, dsh, tl } = extractParams(shortHtml));
-    } catch (e) {}
-  }
-
-  // 策略 A: MAIN world 注入 fetch（最可靠，使用页面完整 session cookies）
-  if ((!at || !dsh || !tl) && tabId) {
+  // 策略 A: MAIN world 注入 fetch（同源、带页面完整 session cookies）
+  if (tabId) {
     try {
       const html = await fetchInMainWorld(tabId, targetUrl);
-      if (html) ({ at, dsh, tl } = extractParams(html));
+      if (isExpiredPage(html)) expired = true;
+      else if (html) ({ at, dsh, tl } = extractParams(html));
     } catch (e) {}
+  }
+  if (expired) {
+    throw new Error(EXPIRED_QR_ERROR);
   }
 
   // 策略 B: Service Worker 直接 fetch
   if (!at || !dsh || !tl) {
     try {
       const resp = await fetchWithTimeout(targetUrl, {}, 12000);
+      if (resp.url && resp.url.includes("/shorturl/error")) expired = true;
       const html = await resp.text();
+      if (isExpiredPage(html)) expired = true;
       const ex = extractParams(html);
       if (!at && ex.at) at = ex.at;
       if (!dsh && ex.dsh) dsh = ex.dsh;
       if (!tl && ex.tl) tl = ex.tl;
     } catch (e) {}
+  }
+  if (expired) {
+    throw new Error(EXPIRED_QR_ERROR);
   }
 
   // 策略 C: 从当前页面 HTML 提取（QR 页面自身可能包含这些参数）

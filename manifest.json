@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Google 验证降级短信助手 v2.3.1 (cfb2h fix)",
-  "version": "2.3.1",
-  "description": "将 Google 强制扫码验证降级为短信手机号输入。v2.3.1 增加过期二维码检测，并保留全局超时、进度回报与卡死看门狗。",
+  "name": "Google 验证降级短信助手 v2.3.2 (cfb2h fix)",
+  "version": "2.3.2",
+  "description": "将 Google 强制扫码验证降级为短信手机号输入。v2.3.2 不再后台消耗一次性二维码，保留过期检测、全局超时与进度回报。",
   "permissions": [
     "declarativeNetRequest",
     "declarativeNetRequestWithHostAccess",
