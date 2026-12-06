@@ -2,7 +2,7 @@
 
 把 Google 桌面端强制跨设备扫码验证（`/challenge/iap/qrcode`）降级回「输入手机号接收 6 位短信验证码」的 Chrome 扩展。
 
-**2026-12 修复版。** 2026-12-06 在 Windows 11 + Chrome 158 + 真实 Google 账号上实测通过，可完成验证并登录 Antigravity / Cloud Shell。
+**2026-12 修复版（v2.3）。** 2026-12-06 在 Windows 11 + Chrome 158 + 真实 Google 账号上实测通过，可完成验证并登录 Antigravity / Cloud Shell。
 
 > 本仓库是 [havenicec/google-qr-sms-helper](https://github.com/havenicec/google-qr-sms-helper) 的衍生版本，基于 [Dgkncn/google-qr-sms-auto-helper](https://github.com/Dgkncn/google-qr-sms-auto-helper) v2.1.0。核心降级逻辑来自原作者；本仓库只做 2026-12 Google 改版后的兼容修复。
 
@@ -30,7 +30,7 @@
 | 同源短链展开 | 用 `accounts.google.com/shorturl?ns=1&sc=<code>` 代替 `g.co` fetch，绕开 CORS |
 | 跳过 consent | consent 拿不到 UUID 时不再报错，跳过 `YDtwf`，靠 `MypxBd + idv_xdevice=1` 跳选择页 |
 | 繁体 UI 适配 | 补 `驗證` / `啟用 Cloud Shell` / `簡訊` 匹配 |
-| 稳定性 | MAIN world fetch 15 秒超时；在 `accounts.google.com` 点扩展图标不再导航走；找不到 SMS 时不盲选第一个选项 |
+| 稳定性 | 所有网络步骤加硬超时（8–15 秒）；后台每步回报进度；90 秒看门狗；在 `accounts.google.com` 点扩展图标不再导航走；找不到 SMS 时不盲选第一个选项 |
 
 ## 安装
 
@@ -40,7 +40,7 @@ Chrome 137+ 已经禁止 `--load-extension` 命令行加载，只能在扩展管
 
 ### 1. 下载并解压
 
-下载 [Releases](../../releases) 里的 `google-qr-sms-cfb2h-v2.2.0.zip`，解压到一个固定目录（例如 `D:\qr-sms-v22`）。也可以直接 clone 本仓库。
+下载 [Releases](../../releases) 里的 `google-qr-sms-cfb2h-v2.3.0.zip`，解压到一个固定目录（例如 `D:\qr-sms-v23`）。也可以直接 clone 本仓库。
 
 ### 2. 打开扩展管理页
 
@@ -71,7 +71,7 @@ ua_spoof.js
 
 ### 5. 确认加载成功
 
-扩展卡片出现「Google 验证降级短信助手 v2.2 (cfb2h fix)」，开关为开启状态，就装好了。
+扩展卡片出现「Google 验证降级短信助手 v2.3 (cfb2h fix)」，开关为开启状态，就装好了。
 
 如果提示「清单文件缺失或无法读取」，说明文件夹选错了，回到第 4 步，选到 `manifest.json` 所在的那一层。
 
@@ -93,6 +93,33 @@ ua_spoof.js
 - 这只是改变验证方式，不能绕过账号级风控，也不处理 Antigravity 的地区/资格限制。
 - 验证完成后建议关闭或移除扩展：它在启用期间会持续伪装 `accounts.google.com` 的 UA。
 - 仅供个人账号使用。违反 Google 服务条款、批量注册、账号被封等风险自负。
+
+## 常见问题
+
+### 卡在「正在识别并注入...」
+
+v2.2 及更早版本没有全局超时，如果短链展开或 RPC 被网络卡住，面板会一直停在这句话。
+
+v2.3 的表现应该变成：
+
+- 面板会依次显示「正在展开短链...」「正在读取验证页...」「正在发送 MypxBd...」等进度
+- 任何一步超过 8–15 秒会跳过或失败
+- 最多 90 秒会报「后台无响应」，并提示重新生成二维码
+
+如果 v2.3 仍然卡住，按顺序检查：
+
+1. 扩展卡片版本是不是 v2.3.0
+2. 二维码是不是刚生成的（旧码一次性失效后会一直等）
+3. 当前节点能不能正常打开 `accounts.google.com`，代理是否稳定
+4. 打开扩展的 Service Worker 控制台，看有没有一直 pending 的 `batchexecute` 请求
+
+### 报「未能提取 SNlM0e / Qzxixc / TL」
+
+说明你装的不是 v2.2+，或者拿的是旧 Release。旧版本不认识 `cfb2h`，必须换成本仓库的 v2.3.0。
+
+### 填完手机号又跳回二维码
+
+通常是 UA 或 `continue` 参数回环。先确认入口是 Cloud Shell 的 Verify，不是 Antigravity 客户端直接弹的二维码页；仍不行就重新生成二维码再试，不要连续重试。
 
 ## 血统与致谢
 
