@@ -1,0 +1,74 @@
+# google-qr-sms-cfb2h
+
+把 Google 桌面端强制跨设备扫码验证（`/challenge/iap/qrcode`）降级回「输入手机号接收 6 位短信验证码」的 Chrome 扩展。
+
+**2026-12 修复版。** 2026-12-06 在 Windows 11 + Chrome 158 + 真实 Google 账号上实测通过，可完成验证并登录 Antigravity / Cloud Shell。
+
+> 本仓库是 [havenicec/google-qr-sms-helper](https://github.com/havenicec/google-qr-sms-helper) 的衍生版本，基于 [Dgkncn/google-qr-sms-auto-helper](https://github.com/Dgkncn/google-qr-sms-auto-helper) v2.1.0。核心降级逻辑来自原作者；本仓库只做 2026-12 Google 改版后的兼容修复。
+
+## 为什么需要这个版本
+
+2026 年 11 月底开始，Google 改了验证页：
+
+- `tl` 令牌从旧的 `ds:0` / `ADG-` 挪到了 `WIZ_global_data.cfb2h`
+- `g.co/verify/<code>` 短链在页面上下文被 CORS 拦截
+- `/devicephoneverification/consent` 变成 SPA 外壳，不再内嵌 UUID
+
+结果就是旧版本（v1.1.0 / 2.1.0）会报：
+
+```
+未能从二维码页面提取出 SNlM0e / Qzxixc / TL 参数
+```
+
+本版把这三处都补上了。
+
+## 本版改动
+
+| 改动 | 说明 |
+|---|---|
+| `cfb2h` 提取 | TL 优先从 `WIZ_global_data.cfb2h` 取，旧 `ds:0` / `ADG-` 保留兜底 |
+| 同源短链展开 | 用 `accounts.google.com/shorturl?ns=1&sc=<code>` 代替 `g.co` fetch，绕开 CORS |
+| 跳过 consent | consent 拿不到 UUID 时不再报错，跳过 `YDtwf`，靠 `MypxBd + idv_xdevice=1` 跳选择页 |
+| 繁体 UI 适配 | 补 `驗證` / `啟用 Cloud Shell` / `簡訊` 匹配 |
+| 稳定性 | MAIN world fetch 15 秒超时；在 `accounts.google.com` 点扩展图标不再导航走；找不到 SMS 时不盲选第一个选项 |
+
+## 安装
+
+Chrome 137+ 已经禁止 `--load-extension` 命令行加载，只能手动：
+
+1. 下载 [Releases](../../releases) 里的 zip 并解压，或 clone 本仓库
+2. 打开 `chrome://extensions`
+3. 右上角开启「开发者模式」
+4. 点「加载已解压的扩展程序」
+5. 选择**直接包含 `manifest.json` 的那一层文件夹**
+
+## 使用
+
+1. 在同一个 Chrome 配置里打开 `https://console.cloud.google.com/?cloudshell=true`
+2. 激活 Cloud Shell，等 **Verify / 驗證** 弹出并点击
+3. 到二维码页后，右下角会出现面板；正常会自动降级，没动就点「重试一键降级」
+4. 跳到验证方式选择页后，选 **簡訊/文字訊息 (SMS)**，填手机号
+5. 输入收到的 `G-xxxxxx`
+
+成功后回 Antigravity / Gemini CLI 重新登录。
+
+## 注意
+
+- **一个二维码只能试一次。** 失败就回 Cloud Shell 重新生成，不要拿旧码反复点。
+- 同一小时最多试 1–2 次，多了会触发「设备验证次数过多」。
+- 验证成功后，同一账号 + 同一浏览器配置 + 同一出口 IP，通常不会再弹；换节点/设备/无痕仍可能重新触发。
+- 这只是改变验证方式，不能绕过账号级风控，也不处理 Antigravity 的地区/资格限制。
+- 验证完成后建议关闭或移除扩展：它在启用期间会持续伪装 `accounts.google.com` 的 UA。
+- 仅供个人账号使用。违反 Google 服务条款、批量注册、账号被封等风险自负。
+
+## 血统与致谢
+
+- 原始项目：[havenicec/google-qr-sms-helper](https://github.com/havenicec/google-qr-sms-helper)（MIT）
+- 自动化底座：[Dgkncn/google-qr-sms-auto-helper](https://github.com/Dgkncn/google-qr-sms-auto-helper)（MIT）
+- 2026-12 参数变化的实测线索：[hys550663898/google-qr-sms-web issue #2](https://github.com/hys550663898/google-qr-sms-web/issues/2)
+
+核心 RPC、`[3,null,4]` 回退、UA 伪装、二维码识别与自动流程均来自上述项目；本仓库的改动仅为 12 月改版适配与兼容性修补。
+
+## License
+
+MIT，见 [LICENSE](LICENSE)。保留原作者的版权声明。

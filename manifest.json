@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Google 验证降级短信助手 v2.2 (cfb2h fix)",
+  "version": "2.2.0",
+  "description": "将 Google 强制扫码验证降级为短信手机号输入。v2.2 适配 2026-12 的 cfb2h 令牌、g.co 同源短链展开，并跳过已成 SPA 外壳的 consent 页。",
+  "permissions": [
+    "declarativeNetRequest",
+    "declarativeNetRequestWithHostAccess",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://accounts.google.com/*",
+    "https://console.cloud.google.com/*",
+    "https://g.co/*"
+  ],
+  "action": {
+    "default_title": "Google 验证降级（短信验证码）"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://accounts.google.com/*"
+      ],
+      "js": ["ua_spoof.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://accounts.google.com/*",
+        "https://console.cloud.google.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
