@@ -251,6 +251,9 @@ async function handleDowngrade(qrUrl, tabId) {
   if (targetUrl.includes("g.co/verify/") || targetUrl.includes("g.co/")) {
     targetUrl = await resolveShortUrl(qrUrl);
   }
+  if (String(targetUrl).includes("/shorturl/error")) {
+    throw new Error("二维码已过期或已使用，请回 Cloud Shell 重新生成二维码后再试");
+  }
 
   reportProgress(tabId, "正在读取验证页并提取令牌...");
   let at = "", dsh = "", tl = "";
