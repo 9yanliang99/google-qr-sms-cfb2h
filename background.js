@@ -114,8 +114,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-function extractParams(html) {
-  let at = "", dsh = "", tl = "";
+function extractParams(html, urlHint) {
+  let at = "", dsh = "", tl = "", tlSource = "";
   const atPatterns = [
     /"SNlM0e"\s*:\s*"([^"]+)"/,
     /SNlM0e\\x22:\\x22([^\\]+)/,
@@ -135,21 +135,61 @@ function extractParams(html) {
     const m = html.match(p);
     if (m && m[1]) { dsh = m[1]; break; }
   }
+  // Prefer real tl / ADG- tokens over cfb2h (build label), keeping cfb2h as fallback
   const tlPatterns = [
-    // 2026-12: Google moved the build label to WIZ_global_data.cfb2h
-    /"cfb2h"\s*:\s*"([^"]+)"/,
-    /cfb2h\\x22:\\x22([^\\]+)/,
-    /key:\s*['"]ds:0['"][^\}]*data:\s*\["([^"]+)"\]/,
-    /"tl"\s*:\s*"(ADG-[A-Za-z0-9_-]+)"/,
-    /tl\\x22:\\x22(ADG-[^\\]+)/,
-    /ADG-[A-Za-z0-9_-]+/,
-    /tl=([A-Za-z0-9_-]{5,})/
+    { name: "ds:0", re: /key:\s*['"]ds:0['"][^\}]*data:\s*\["([^"]+)"\]/ },
+    { name: "tl_adg", re: /"tl"\s*:\s*"(ADG-[A-Za-z0-9_-]+)"/ },
+    { name: "tl_adg_esc", re: /tl\\x22:\\x22(ADG-[^\\]+)/ },
+    { name: "adg", re: /ADG-[A-Za-z0-9_-]+/ },
+    { name: "tl_query", re: /tl=([A-Za-z0-9_-]{5,})/ },
+    { name: "cfb2h", re: /"cfb2h"\s*:\s*"([^"]+)"/ },
+    { name: "cfb2h_esc", re: /cfb2h\\x22:\\x22([^\\]+)/ }
   ];
-  for (const p of tlPatterns) {
-    const m = html.match(p);
-    if (m) { tl = m[1] || m[0]; break; }
+  for (const { name, re } of tlPatterns) {
+    const m = html.match(re);
+    if (m) {
+      tl = m[1] || m[0];
+      tlSource = name;
+      break;
+    }
   }
-  return { at, dsh, tl };
+  if (!tl && urlHint) {
+    const um = String(urlHint).match(/[?&]tl=([^&]+)/);
+    if (um && um[1]) {
+      tl = decodeURIComponent(um[1]);
+      tlSource = "url_tl";
+    }
+  }
+  return { at, dsh, tl, tlSource };
+}
+
+function collectPageDiag(html, targetUrl, tl, tlSource) {
+  const wizKeys = [];
+  if (html) {
+    const wizMatch = html.match(/WIZ_global_data\s*=\s*\{([\s\S]{0,6000})/);
+    if (wizMatch) {
+      const keyRe = /"([A-Za-z0-9_]{3,20})"\s*:/g;
+      let km;
+      while ((km = keyRe.exec(wizMatch[1])) !== null && wizKeys.length < 30) {
+        if (!wizKeys.includes(km[1])) wizKeys.push(km[1]);
+      }
+    }
+  }
+  let urlSummary = "";
+  try {
+    const u = new URL(targetUrl);
+    urlSummary = u.origin + u.pathname + "?" + Array.from(u.searchParams.keys()).join(",");
+  } catch (e) {
+    urlSummary = String(targetUrl).slice(0, 80);
+  }
+  return {
+    tlSource: tlSource || "none",
+    tlPrefix: tl ? tl.slice(0, 20) : "",
+    hasAdg: !!(html && /ADG-/.test(html)),
+    hasDs0: !!(html && /ds:0/.test(html)),
+    wizKeys,
+    urlSummary
+  };
 }
 
 async function resolveShortUrl(qrUrl) {
@@ -216,14 +256,14 @@ async function rpcInMainWorld(tabId, rpcid, payload, sourcePath, tl, at) {
           headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
           body: body.toString()
         });
-        return await r.text();
+        return { ok: r.ok, status: r.status, text: await r.text() };
       } finally {
         clearTimeout(timer);
       }
     },
     args: [rpcid, payload, sourcePath, tl, at]
   });
-  return (results && results[0] && results[0].result) ? results[0].result : "";
+  return (results && results[0] && results[0].result) ? results[0].result : null;
 }
 
 async function rpcFallback(rpcid, payload, sourcePath, tl, at) {
@@ -237,17 +277,25 @@ async function rpcFallback(rpcid, payload, sourcePath, tl, at) {
     headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
     body: body.toString()
   }, 12000);
-  return await r.text();
+  return { ok: r.ok, status: r.status, text: await r.text() };
 }
 
 async function callRpc(tabId, rpcid, payload, sourcePath, tl, at) {
+  let res = null;
   if (tabId) {
     try {
-      const r = await rpcInMainWorld(tabId, rpcid, payload, sourcePath, tl, at);
-      if (r) return r;
+      res = await rpcInMainWorld(tabId, rpcid, payload, sourcePath, tl, at);
     } catch (e) {}
   }
-  return await rpcFallback(rpcid, payload, sourcePath, tl, at);
+  if (!res) {
+    res = await rpcFallback(rpcid, payload, sourcePath, tl, at);
+  }
+  if (!res || !res.ok) {
+    const status = res ? res.status : "unknown";
+    const snippet = res && res.text ? res.text.replace(/\s+/g, " ").slice(0, 120) : "";
+    throw new Error(`${rpcid} HTTP ${status}${snippet ? ": " + snippet : ""}`);
+  }
+  return res.text;
 }
 
 async function handleDowngrade(qrUrl, tabId) {
@@ -268,7 +316,7 @@ async function handleDowngrade(qrUrl, tabId) {
   }
 
   reportProgress(tabId, "正在读取验证页并提取令牌...");
-  let at = "", dsh = "", tl = "";
+  let at = "", dsh = "", tl = "", tlSource = "", lastHtml = "";
   let expired = false;
 
   // 策略 A: MAIN world 注入 fetch（同源、带页面完整 session cookies）
@@ -276,7 +324,10 @@ async function handleDowngrade(qrUrl, tabId) {
     try {
       const html = await fetchInMainWorld(tabId, targetUrl);
       if (isExpiredPage(html)) expired = true;
-      else if (html) ({ at, dsh, tl } = extractParams(html));
+      else if (html) {
+        lastHtml = html;
+        ({ at, dsh, tl, tlSource } = extractParams(html, targetUrl));
+      }
     } catch (e) {}
   }
   if (expired) {
@@ -290,10 +341,11 @@ async function handleDowngrade(qrUrl, tabId) {
       if (resp.url && resp.url.includes("/shorturl/error")) expired = true;
       const html = await resp.text();
       if (isExpiredPage(html)) expired = true;
-      const ex = extractParams(html);
+      if (!lastHtml && html) lastHtml = html;
+      const ex = extractParams(html, resp.url || targetUrl);
       if (!at && ex.at) at = ex.at;
       if (!dsh && ex.dsh) dsh = ex.dsh;
-      if (!tl && ex.tl) tl = ex.tl;
+      if (!tl && ex.tl) { tl = ex.tl; tlSource = ex.tlSource; }
     } catch (e) {}
   }
   if (expired) {
@@ -308,10 +360,11 @@ async function handleDowngrade(qrUrl, tabId) {
         func: () => document.documentElement.innerHTML
       });
       if (results && results[0] && results[0].result) {
-        const ex = extractParams(results[0].result);
+        if (!lastHtml) lastHtml = results[0].result;
+        const ex = extractParams(results[0].result, targetUrl);
         if (!at && ex.at) at = ex.at;
         if (!dsh && ex.dsh) dsh = ex.dsh;
-        if (!tl && ex.tl) tl = ex.tl;
+        if (!tl && ex.tl) { tl = ex.tl; tlSource = ex.tlSource; }
       }
     } catch (e) {}
   }
@@ -321,11 +374,19 @@ async function handleDowngrade(qrUrl, tabId) {
     if (!at) missing.push("SNlM0e");
     if (!dsh) missing.push("Qzxixc");
     if (!tl) missing.push("TL");
-    throw new Error("未能提取: " + missing.join(" / ") + "（已尝试 MAIN world / SW fetch / 页面提取）");
+    const diag = collectPageDiag(lastHtml, targetUrl, tl, tlSource);
+    console.warn("[qr-sms-diag] extract failed:", diag);
+    throw new Error("未能提取: " + missing.join(" / ") + `（diag: ${JSON.stringify(diag)}）`);
   }
 
-  reportProgress(tabId, "令牌已提取，正在发送 MypxBd...");
-  await callRpc(tabId, "MypxBd", [tl, dsh, false, null, null, false, null, null, "browser"], "%2Fdevicephoneverification%2Finitiate", tl, at);
+  reportProgress(tabId, `令牌已提取 (${tlSource})，正在发送 MypxBd...`);
+  try {
+    await callRpc(tabId, "MypxBd", [tl, dsh, false, null, null, false, null, null, "browser"], "%2Fdevicephoneverification%2Finitiate", tl, at);
+  } catch (rpcErr) {
+    const diag = collectPageDiag(lastHtml, targetUrl, tl, tlSource);
+    console.warn("[qr-sms-diag] MypxBd failed:", rpcErr.message, diag);
+    throw new Error(`${rpcErr.message} | tlSource=${diag.tlSource} tl=${diag.tlPrefix} wizKeys=[${diag.wizKeys.join(",")}]`);
+  }
 
   reportProgress(tabId, "正在读取 consent...");
   const consentUrl = `https://accounts.google.com/devicephoneverification/consent?flow=browser&plt&dsh=${encodeURIComponent(dsh)}&hl=en&tl=${encodeURIComponent(tl)}`;

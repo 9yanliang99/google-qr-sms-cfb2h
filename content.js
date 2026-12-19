@@ -88,18 +88,28 @@
 
   // ==================== 2. QR Page ====================
   else if (isQrPage) {
-    let isRunning = false;
-    statusEl.textContent = "\uD83D\uDD04 \u7B49\u5F85\u4E8C\u7EF4\u7801\u6E32\u67D3\u5E76\u81EA\u52A8\u6267\u884C [3,null,4] \u964D\u7EA7\u6CE8\u5165...";
-    btn.textContent = "\u26A1 \u91CD\u8BD5\u4E00\u952E\u964D\u7EA7";
-    btn.onclick = () => runDowngrade(true);
+    let detectedQrUrl = "";
+    btn.disabled = true;
+    statusEl.textContent = "\uD83D\uDD04 \u6B63\u5728\u68C0\u6D4B\u9875\u9762\u4E8C\u7EF4\u7801...";
+    btn.textContent = "\u23F3 \u7B49\u5F85\u4E8C\u7EF4\u7801\u52A0\u8F7D...";
+    btn.onclick = () => {
+      const qrUrl = detectedQrUrl;
+      detectedQrUrl = "";
+      runDowngrade(true, qrUrl);
+    };
 
     let retryCount = 0;
     const qrTimer = setInterval(async () => {
-      if (isRunning) return;
       retryCount++;
       try {
         const qrUrl = await extractQrUrlFromPage();
-        if (qrUrl) { isRunning = true; clearInterval(qrTimer); runDowngrade(false, qrUrl); }
+        if (qrUrl) {
+          detectedQrUrl = qrUrl;
+          clearInterval(qrTimer);
+          btn.disabled = false;
+          btn.textContent = "\u26A1 \u4E00\u952E\u964D\u7EA7\u4E3A\u77ED\u4FE1\u9A8C\u8BC1";
+          statusEl.textContent = "\u2705 \u5DF2\u68C0\u6D4B\u5230\u4E8C\u7EF4\u7801\uFF0C\u8BF7\u70B9\u51FB\u964D\u7EA7";
+        }
       } catch (e) {
         if (retryCount % 3 === 0) statusEl.textContent = "\u23F3 \u7B49\u5F85\u4E8C\u7EF4\u7801\u52A0\u8F7D (" + retryCount + "s)...";
       }
@@ -225,7 +235,8 @@
       location.replace(targetUrl);
     } catch (e) {
       downgradeActive = false;
-      statusEl.innerHTML = "\u274C Error: " + e.message;
+      console.error("[qr-sms]", e);
+      statusEl.textContent = "\u274C Error: " + e.message;
       btn.disabled = false;
       btn.textContent = "\u91CD\u8BD5\u4E00\u952E\u964D\u7EA7";
     }
